@@ -1,0 +1,23 @@
+# local workspace scaffolding
+# shell and tool history files
+.*_history
+.*history
+.lesshst
+.viminfo
+/ocp/
+bin/oc
+bin/kubectl
+# secrets
+.env
+.env-*
+!.env.example
+.envfile
+id_rsa*
+*.pem
+*.key
+cert.*
+# build output / large binaries
+jetkvm_client
+target/
+__pycache__/
+*.pyc
