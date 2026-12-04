@@ -12,7 +12,7 @@ This folder is also the source of the core every other provider uses:
 | `app/` | The patched FakeFish app (upstream 526550a plus `patches/fakefish-tnf.patch`) |
 | `lib/fakefish-lib.sh` | Shared shell library: logging, locks, wait-for-state, `POWER_BACKEND=none` probes, boot-once strategies and the key-macro engine |
 | `lib/macros/` | Boot macro profiles shared by all providers |
-| `lib/unifi-pdu` | The one UniFi PDU outlet helper |
+| `cmd/unifi-pdu`, `internal/unifi` | The one UniFi PDU outlet helper, in Go (`make test`, `make unifi-pdu`). Built into the core image as `/opt/fakefish/bin/unifi-pdu`. API key only, given at run time |
 | `core/Containerfile` | `make core` builds `localhost/fakefish-core`; `fakefish-jetkvm` and `fakefish-pikvm` build `FROM` it |
 
 The IPMI image itself (`make build`) still copies `app/` directly and does not use `lib/` yet (F-052), so
