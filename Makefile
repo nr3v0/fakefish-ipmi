@@ -9,7 +9,7 @@ TAG   ?= latest
 
 CORE_IMAGE ?= localhost/fakefish-core
 
-.PHONY: build core patch run-micro1 run-micro2 stop test install uninstall status
+.PHONY: build core unifi-pdu patch run-micro1 run-micro2 stop test install uninstall status
 
 build:
 	podman build --network host -f Containerfile -t $(IMAGE):$(TAG) .
@@ -17,6 +17,14 @@ build:
 # Shared base image for the other providers (fakefish-jetkvm, fakefish-pikvm, ...): the app plus lib/.
 core:
 	podman build --network host -f core/Containerfile -t $(CORE_IMAGE):$(TAG) .
+
+# Go tests for the UniFi PDU helper (fake controller; nothing is contacted).
+test:
+	go vet ./... && go test ./...
+
+# Build the helper into bin/ (git-ignored) so the scripts can be run from a checkout.
+unifi-pdu:
+	CGO_ENABLED=0 go build -trimpath -o bin/unifi-pdu ./cmd/unifi-pdu
 
 # Regenerate the record of what we changed vs upstream.
 patch:

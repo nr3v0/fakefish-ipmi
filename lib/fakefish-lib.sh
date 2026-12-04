@@ -38,8 +38,11 @@ ff_lock() {
 }
 
 # ---- UniFi PDU outlet (POWER_BACKEND=pdu, or a hard-cut fallback) -------------------------
-# Needs UNIFI_URL, UNIFI_API_KEY (or UNIFI_USERNAME/UNIFI_PASSWORD), PDU and PDU_OUTLET.
-pdu() { python3 "$FAKEFISH_LIB_DIR/unifi-pdu" "$@"; }
+# Needs UNIFI_URL, an API key, PDU and PDU_OUTLET. The key is given at run time and is never
+# part of the image: UNIFI_API_KEY, UNIFI_API_KEY_FILE, or a secret mounted at
+# /run/secrets/unifi_api_key. unifi-pdu is a Go program built from cmd/unifi-pdu.
+UNIFI_PDU_BIN="${UNIFI_PDU_BIN:-$(dirname "$FAKEFISH_LIB_DIR")/bin/unifi-pdu}"
+pdu() { "$UNIFI_PDU_BIN" "$@"; }
 
 # ---- Machines with no power control (POWER_BACKEND=none) ----------------------------------
 # STATUS_PROBE says how to guess PowerState:
