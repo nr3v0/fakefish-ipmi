@@ -1,17 +1,11 @@
-# FakeFish (openshift-metal3/fakefish @ 526550a) patched for TNF fencing on IPMI-only BMCs.
-FROM registry.fedoraproject.org/fedora:42
+# FakeFish provider for IPMI-only BMCs (ASRock Rack / AMI): the shared core plus the IPMI scripts.
+# The core holds the patched FakeFish app (openshift-metal3/fakefish @ 526550a), the script
+# library and the UniFi PDU helper. Build it first: `make core`.
+ARG CORE_IMAGE=localhost/fakefish-core:latest
+FROM ${CORE_IMAGE}
 
-RUN dnf -y install python3 python3-flask python3-requests python3-cryptography python3-pyOpenSSL ipmitool libnfs-utils curl gzip && \
-    dnf clean all && rm -rf /var/cache/dnf
-
-RUN mkdir -p /opt/fakefish
-COPY app/fakefish.py /opt/fakefish/
-COPY app/templates /opt/fakefish/templates
-COPY ipmi_scripts /opt/fakefish/custom_scripts
-
-WORKDIR /opt/fakefish
-RUN chown -R 1024 /opt/fakefish && chmod 755 /opt/fakefish/custom_scripts/*.sh
+USER 0
+RUN dnf -y install ipmitool libnfs-utils gzip && dnf clean all && rm -rf /var/cache/dnf
+COPY ipmi_scripts/ /opt/fakefish/custom_scripts/
+RUN chmod 755 /opt/fakefish/custom_scripts/*.sh && chown -R 1024 /opt/fakefish/custom_scripts
 USER 1024
-EXPOSE 9000
-STOPSIGNAL SIGINT
-ENTRYPOINT ["/usr/bin/python3", "-u", "/opt/fakefish/fakefish.py"]

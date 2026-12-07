@@ -12,11 +12,10 @@ This folder is also the source of the core every other provider uses:
 | `app/` | The patched FakeFish app (upstream 526550a plus `patches/fakefish-tnf.patch`) |
 | `lib/fakefish-lib.sh` | Shared shell library: logging, locks, wait-for-state, `POWER_BACKEND=none` probes, boot-once strategies and the key-macro engine |
 | `lib/macros/` | Boot macro profiles shared by all providers |
-| `cmd/unifi-pdu`, `internal/unifi` | The one UniFi PDU outlet helper, in Go (`make test`, `make unifi-pdu`). Built into the core image as `/opt/fakefish/bin/unifi-pdu`. API key only, given at run time |
+| `cmd/unifi-pdu` | The one UniFi PDU outlet helper, in Go, on the `unifi` package of [go-device-clients](https://github.com/nr3v0/go-device-clients) (`make test`, `make unifi-pdu`). Built into the core image as `/opt/fakefish/bin/unifi-pdu`. API key only, given at run time |
 | `core/Containerfile` | `make core` builds `localhost/fakefish-core`; `fakefish-jetkvm` and `fakefish-pikvm` build `FROM` it |
 
-The IPMI image itself (`make build`) still copies `app/` directly and does not use `lib/` yet (F-052), so
-building the core never touches the running `fakefish-micro1` / `fakefish-micro2` services.
+The IPMI image (`make build`) is built `FROM` the core as well and its scripts use `lib/`. Run `make core` first.
 
 # FakeFish for TNF fencing on IPMI-only BMCs
 
@@ -29,7 +28,8 @@ It translates Redfish calls into `ipmitool` commands.
 - **PowerState is read from the hardware.** `GET /redfish/v1/Systems/1` runs `status.sh`
   (`ipmitool chassis power status`) on every call. Upstream kept the state in memory and started it at `On`.
   A stale `Off` could make a fence `off` report success without ever powering the node off.
-  If the BMC can't be queried, the response is 503, so a failed fence is visible.
+  If the BMC can't be queried, the response is 503, so a failed fence is visible. If the BMC rejects the
+  user name or password, the response is 401.
 - **Every ResetType is mapped explicitly:**
   - On and ForceOn → `poweron.sh`
   - ForceOff → `poweroff.sh`
@@ -72,9 +72,12 @@ Settings come from the Quadlet files: `VMEDIA_NFS_SERVER` (from `.env`), `VMEDIA
 
 ## Build and run
 ```
-make build                    # localhost/fakefish-ipmi:latest (uses --network host; rootless slirp4netns is broken here)
-make run-micro1 run-micro2    # ports 9201 and 9202, BMC addresses from .env
+cp .env.example .env          # INSTANCES="name=bmc-address=port ...", the NFS settings, the BMC login for bin/bmc-vmedia.sh
+make core build               # localhost/fakefish-core, then localhost/fakefish-ipmi FROM it
+make run                      # one throw-away container per entry in INSTANCES
 make stop
+make test                     # Go tests and script tests; `make test-app` tests the Redfish app inside the core image
+make help                     # every target
 ```
 The service uses an ad-hoc self-signed TLS certificate, so set `certificateVerification: Disabled`.
 
@@ -97,7 +100,7 @@ controlPlane:
 
 ## Verified (2026-11-19, read-only)
 - Both instances report the real `PowerState` (On).
-- Wrong credentials are rejected with 503.
+- Wrong credentials were rejected with 503 at the time. Since the exit-code change they should be 401; not yet re-checked on a BMC.
 - `ResetType: Nmi` is rejected with 400 and no script runs.
 
 **Power actions (2026-11-20, micro1):** Redfish `Reset` `On` and `ForceOff` both returned 204, and `PowerState` followed the real chassis state each time (IPMI confirmed Off afterwards).
@@ -113,4 +116,14 @@ controlPlane:
 - Not tested: micro2's BMC.
 
 ## Persistent service
-`make install` copies `quadlet/fakefish-micro{1,2}.container` to `~/.config/containers/systemd/` and starts them as user services (linger enabled, so they start at boot). `make status` / `make uninstall`. Rebuild with `make build` then `make install` to pick up a new image.
+`make render` writes one Quadlet unit per entry in `INSTANCES` to `out/` from `quadlet/fakefish-ipmi.container.tpl`; `make diff` compares them with the installed units; `make install` copies them to `~/.config/containers/systemd/` and restarts them as user services (with linger enabled they start at boot). An installed unit that differs is not replaced unless you pass `FORCE=1`, because restarting it may interrupt a fencing path. `make status` / `make uninstall`.
+
+## Login failures and media state
+
+- A script exits **3** when the device rejects the caller's user name or password, and FakeFish
+  answers **401**. Any other failure exits 1 (400, or 503 for a status read).
+- `mediastatus.sh` prints what the device has attached as the virtual CD, or nothing. FakeFish runs
+  it for `GET VirtualMedia/Cd`, so the answer is right after a container restart and after a change
+  made on the device itself. `FAKEFISH_MEDIA_STATE=memory` turns that off.
+- For IPMI, exit 3 comes from ipmitool's messages for a bad password (`RAKP 2 HMAC is invalid`) or user name
+  (`unauthorized name`). `mediastatus.sh` logs in to the BMC's web interface, as the mount scripts do.

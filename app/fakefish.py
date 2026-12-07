@@ -41,6 +41,17 @@ def validate_credentials():
             {'WWW-Authenticate': 'Basic realm="FakeFish"'})
     return None
 
+# A script that exits with this code says: the device rejected the caller's user name or
+# password. FakeFish then answers 401 instead of a generic failure, so the client knows.
+AUTH_EXIT_CODE = 3
+
+def script_failed(error, message, status):
+    if isinstance(error, subprocess.CalledProcessError) and error.returncode == AUTH_EXIT_CODE:
+        return flask.Response(
+            'The device rejected the credentials', 401,
+            {'WWW-Authenticate': 'Basic realm="FakeFish"'})
+    return (message, status)
+
 @app.route('/redfish/v1/')
 def root_resource():
     return flask.render_template('root.json')
@@ -69,7 +80,7 @@ def system_resource():
            return (str(e), 400)
        except (subprocess.CalledProcessError, subprocess.TimeoutExpired, RuntimeError) as e:
            app.logger.error('status.sh failed: %s', e)
-           return ('Failed to query power state from BMC', 503)
+           return script_failed(e, 'Failed to query power state from BMC', 503)
        return flask.render_template(
            'fake_system.json',
            power_state=power_state,
@@ -103,7 +114,7 @@ def system_resource():
                    return (str(e), 400)
                except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
                    app.logger.error('bootfromcdonce.sh failed: %s', e)
-                   return ('Failed to set boot from virtualcd once', 400)
+                   return script_failed(e, 'Failed to set boot from virtualcd once', 400)
                boot_mode = use_mode
                return '', 204
 
@@ -147,7 +158,7 @@ def system_reset_action():
         return (str(e), 400)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
         app.logger.error('%s failed: %s', script, e)
-        return ('Failed to execute %s' % reset_type, 400)
+        return script_failed(e, 'Failed to execute %s' % reset_type, 400)
     if new_state:
         power_state = new_state
 
@@ -161,6 +172,34 @@ def virtualmedia_collection_resource():
 @app.route('/redfish/v1/Managers/1/VirtualMedia/Cd', methods=['GET'])
 def virtualmedia_cd_resource():
     global inserted
+    global image_url
+    # Ask the device what is attached when the provider can tell (custom_scripts/mediastatus.sh).
+    # The values kept in memory are lost on a restart and miss changes made on the device itself.
+    if MEDIA_STATE == 'device' and os.path.exists(MEDIA_STATUS_SCRIPT):
+        username, password = get_credentials(flask.request)
+        try:
+            my_env = set_env_vars(bmc_ip, username, password)
+            out = subprocess.check_output([MEDIA_STATUS_SCRIPT], env=my_env,
+                                          timeout=SCRIPT_TIMEOUT).decode().strip()
+        except ValueError as e:
+            return (str(e), 400)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+            app.logger.error('mediastatus.sh failed: %s', e)
+            if isinstance(e, subprocess.CalledProcessError) and e.returncode == AUTH_EXIT_CODE:
+                return script_failed(e, '', 401)
+            # Any other failure: answer with what this process remembers rather than fail the GET.
+            out = None
+        if out is not None:
+            on_device = out.splitlines()[0].strip() if out else ''
+            if not on_device:
+                inserted = False
+                image_url = ''
+            else:
+                # Keep the URL the caller inserted while the device still has something attached;
+                # otherwise report what the device calls it.
+                if not (inserted and image_url):
+                    image_url = on_device
+                inserted = True
     return flask.render_template(
         'virtualmedia_cd.json',
         inserted=inserted,
@@ -191,7 +230,7 @@ def virtualmedia_insert():
             return (str(e), 400)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
             app.logger.error('mountcd.sh failed: %s', e)
-            return ('Failed to mount virtualcd', 400)
+            return script_failed(e, 'Failed to mount virtualcd', 400)
         inserted = True
         image_url = image
         return '', 204
@@ -212,7 +251,7 @@ def virtualmedia_eject():
         return (str(e), 400)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
         app.logger.error('unmountcd.sh failed: %s', e)
-        return ('Failed to unmount virtualcd', 400)
+        return script_failed(e, 'Failed to unmount virtualcd', 400)
     # PATCH(tnf): only clear the state once the BMC has actually stopped the virtual CD.
     inserted = False
     image_url = ''
@@ -236,6 +275,10 @@ def get_credentials(flask_request):
 SCRIPT_TIMEOUT = int(os.environ.get('FAKEFISH_SCRIPT_TIMEOUT', '60'))
 # PATCH(tnf): mountcd.sh downloads a ~1 GB ISO and copies it to NFS.
 MEDIA_SCRIPT_TIMEOUT = int(os.environ.get('FAKEFISH_MEDIA_TIMEOUT', '1800'))
+# Optional ninth script: prints what is attached as the virtual CD (one line), or nothing.
+# FAKEFISH_MEDIA_STATE=memory skips it and reports what this process last inserted.
+MEDIA_STATUS_SCRIPT = 'custom_scripts/mediastatus.sh'
+MEDIA_STATE = os.environ.get('FAKEFISH_MEDIA_STATE', 'device')
 
 
 def query_power_state(username, password):

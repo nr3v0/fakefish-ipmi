@@ -26,7 +26,7 @@
 // across the write, and a check afterwards that re-applies the change if the outlet did not
 // end up in the requested state.
 //
-// The controller code in internal/unifi is shared with a dashboard that uses the same client;
+// The controller code is the unifi package of github.com/nr3v0/go-device-clients;
 // this file adds only the command line, the lock and the verification.
 package main
 
@@ -42,7 +42,7 @@ import (
 	"syscall"
 	"time"
 
-	"fakefish-ipmi/internal/unifi"
+	"github.com/nr3v0/go-device-clients/unifi"
 )
 
 const usage = `usage: unifi-pdu status|watts|on|off|cycle|list

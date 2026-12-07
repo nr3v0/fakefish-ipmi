@@ -1,29 +1,30 @@
 #!/usr/bin/env bash
-# Mount an ISO as a virtual CD on the micro1/micro2 AMI BMCs ("Remote Media": the BMC reads it from NFS).
+# Mount an ISO as a virtual CD on an ASRock Rack / AMI BMC ("Remote Media": the BMC reads it from NFS).
 # Uses the same library as FakeFish's mountcd.sh: ipmi_scripts/vmedia.sh. See README.md.
 #
-#   bmc-vmedia.sh status  <micro1|micro2>                       read-only
+#   bmc-vmedia.sh status  <name>                       read-only
 #   bmc-vmedia.sh upload  <file.iso> [name.iso]                 copy to the NFS share the BMC reads (no sudo; uses the FakeFish image's nfs-cp)
-#   bmc-vmedia.sh mount   <micro1|micro2> <name.iso> [--boot|--boot-legacy]   BMC CONFIG CHANGE
-#   bmc-vmedia.sh start   <micro1|micro2>                       restart redirection of the registered image
-#   bmc-vmedia.sh unmount <micro1|micro2>                       BMC CONFIG CHANGE
+#   bmc-vmedia.sh mount   <name> <name.iso> [--boot|--boot-legacy]   BMC CONFIG CHANGE
+#   bmc-vmedia.sh start   <name>                       restart redirection of the registered image
+#   bmc-vmedia.sh unmount <name>                       BMC CONFIG CHANGE
 #
 # --boot sets a one-time UEFI boot from CD (bootdev cdrom options=efiboot); --boot-legacy a one-time BIOS/CSM
 # boot from CD (bootdev cdrom). Never changes power state.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-set -a; . "$root/.env"; set +a
+set -a; . "$root/.env"; set +a   # INSTANCES must be quoted there: INSTANCES="a=... b=..."
 IMAGE=${FAKEFISH_IMAGE:-localhost/fakefish-ipmi:latest}
 
 usage() { sed -n '2,12p' "$0"; exit 1; }
 die() { echo "error: $*" >&2; exit 1; }
 
+# The BMC address of a machine named in INSTANCES (.env): <name>=<BMC address>=<port> ...
 bmc_for() {
-  case ${1:-} in
-    micro1) echo "$MICRO1_BMC" ;;
-    micro2) echo "$MICRO2_BMC" ;;
-    *) die "host must be micro1 or micro2" ;;
-  esac
+  local i
+  for i in ${INSTANCES:-}; do
+    [ "${i%%=*}" = "${1:-}" ] && { i=${i#*=}; echo "${i%%=*}"; return 0; }
+  done
+  die "host must be one of the names in INSTANCES (.env)"
 }
 
 use_bmc() {

@@ -1,0 +1,14 @@
+#!/bin/bash
+# Stand-in for ipmitool: chassis power state lives in $FAKE_DIR/power; the password is "good".
+echo "$*" >> "$FAKE_DIR/calls.log"
+[ "${FAKE_DOWN:-}" = 1 ] && { echo "Error: Unable to establish IPMI v2 / RMCP+ session" >&2; exit 1; }
+if [ "$IPMI_PASSWORD" != good ]; then
+  printf '> RAKP 2 HMAC is invalid\nError: Unable to establish IPMI v2 / RMCP+ session\n' >&2; exit 1
+fi
+case "$*" in
+  *"chassis power status") echo "Chassis Power is $(cat "$FAKE_DIR/power")" ;;
+  *"chassis power on")     echo on  > "$FAKE_DIR/power" ;;
+  *"chassis power off")    echo off > "$FAKE_DIR/power" ;;
+  *"chassis power reset")  : ;;
+  *) echo "fake-ipmitool: unexpected: $*" >&2; exit 1 ;;
+esac
