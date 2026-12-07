@@ -22,3 +22,5 @@ jetkvm_client
 target/
 __pycache__/
 *.pyc
+# rendered Quadlet units
+/out/

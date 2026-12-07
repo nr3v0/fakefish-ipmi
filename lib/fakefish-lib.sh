@@ -12,6 +12,10 @@ FAKEFISH_LOCK_DIR="${FAKEFISH_LOCK_DIR:-$FAKEFISH_STATE_DIR}"
 export FAKEFISH_LOCK_DIR
 mkdir -p "$FAKEFISH_STATE_DIR" "$FAKEFISH_LOCK_DIR" 2>/dev/null
 
+# Exit code contract with the app: a script that exits FF_AUTH_EXIT says the device rejected
+# the caller's user name or password, and FakeFish answers 401. Any other failure exits 1.
+FF_AUTH_EXIT=3
+
 log_info()  { echo "INFO: $*" >&2; }
 log_error() { echo "ERROR: $*" >&2; }
 log_debug() { is_true "${IS_DEBUG:-}" && echo "DEBUG: $*" >&2; return 0; }
@@ -42,7 +46,9 @@ ff_lock() {
 # part of the image: UNIFI_API_KEY, UNIFI_API_KEY_FILE, or a secret mounted at
 # /run/secrets/unifi_api_key. unifi-pdu is a Go program built from cmd/unifi-pdu.
 UNIFI_PDU_BIN="${UNIFI_PDU_BIN:-$(dirname "$FAKEFISH_LIB_DIR")/bin/unifi-pdu}"
-pdu() { "$UNIFI_PDU_BIN" "$@"; }
+# unifi-pdu exits 3 when the controller rejects the API key. That key belongs to the instance,
+# not to the Redfish caller, so it must not be reported as the caller's bad password (FF_AUTH_EXIT).
+pdu() { "$UNIFI_PDU_BIN" "$@"; local rc=$?; [ "$rc" -eq "$FF_AUTH_EXIT" ] && rc=1; return "$rc"; }
 
 # ---- Machines with no power control (POWER_BACKEND=none) ----------------------------------
 # STATUS_PROBE says how to guess PowerState:

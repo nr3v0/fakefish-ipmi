@@ -5,11 +5,11 @@
 # Off: power on.
 . "$(dirname "$0")/common.sh"
 if [ "$(power_status)" = On ]; then
-  ipmi chassis power reset >/dev/null || exit 1
+  ipmi chassis power reset >/dev/null || exit $?
   # The chassis stays On through a reset; confirm the BMC still answers and reports On.
   sleep 2
-  wait_for On 30
+  wait_for_state On 30
 else
-  ipmi chassis power on >/dev/null || exit 1
-  wait_for On 30
+  ipmi chassis power on >/dev/null || exit $?
+  wait_for_state On 30
 fi

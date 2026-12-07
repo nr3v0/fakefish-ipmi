@@ -7,5 +7,5 @@
 . "$(dirname "$0")/common.sh"
 [ "$(power_status)" = Off ] && exit 0
 ipmi chassis power reset >/dev/null || echo "poweroff: reset before off failed, powering off anyway" >&2
-ipmi chassis power off >/dev/null || exit 1
-wait_for Off 30
+ipmi chassis power off >/dev/null || exit $?
+wait_for_state Off 30
