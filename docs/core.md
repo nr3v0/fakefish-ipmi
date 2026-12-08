@@ -53,8 +53,9 @@ not protected, every later one is. Keep `FAKEFISH_LOCK_DIR` on a volume, or the 
 container. A device that makes a new certificate at every start cannot be pinned: leave it `off`. An ISO URL
 that redirects to another host fails under `auto`: give the final URL.
 
-The Go helpers (`unifi-pdu`, `jetkvmctl`) read the same files through `tlspin` in go-device-clients once this
-repository requires a release that has it; until then they follow `UNIFI_VERIFY_TLS` and `-verify` only.
+The Go helpers do the same with the same files (`tlspin` in go-device-clients): `unifi-pdu` pins the UniFi
+controller, so the API key is not sent to another server, and `jetkvmctl` pins a JetKVM reached over `https://`.
+`UNIFI_VERIFY_TLS=true` (a certificate from a CA the system trusts) takes precedence over the pin.
 
 ## UniFi PDU outlet (`POWER_BACKEND=pdu`)
 

@@ -3,6 +3,12 @@
 Semantic versioning: MAJOR for a change an existing deployment has to follow, MINOR for something new, PATCH
 for a fix. The number is in `VERSION`.
 
+## 0.2.1 (2026-12-08)
+
+### Added
+- `unifi-pdu` honours `TLS_PIN=auto`: the UniFi controller's key is recorded at first contact and required from
+  then on (go-device-clients v0.2.0).
+
 ## 0.2.0 (2026-12-08)
 
 ### Added
