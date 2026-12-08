@@ -1,7 +1,7 @@
 # fakefish-core: the shared base image. The patched FakeFish app (app/) plus the shared
 # script library (lib/) and the unifi-pdu helper (cmd/unifi-pdu). Provider images build FROM this and add only custom_scripts.
 #   make core            (from the fakefish-ipmi folder; build context is the folder root)
-ARG GO_IMAGE=docker.io/library/golang:1.24
+ARG GO_IMAGE=docker.io/library/golang:1.27
 # The Go stage runs on the build host's architecture and cross-compiles for the target.
 FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build
 ARG TARGETOS TARGETARCH
