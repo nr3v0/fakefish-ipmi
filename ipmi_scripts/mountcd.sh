@@ -22,7 +22,8 @@ vm_stop
 umask 022
 iso="$_vm_tmp/image.iso"
 echo "mountcd: downloading $url" >&2
-curl -fsSL --proto '=http,https' --retry 3 -k -o "$iso" -- "$url"
+ff_tls "$url" || exit 1
+ff_curl -fsSL --proto '=http,https' --retry 3 -o "$iso" -- "$url"
 [[ -s $iso ]] || { echo "mountcd: downloaded image is empty" >&2; exit 1; }
 
 echo "mountcd: copying $(stat -c %s "$iso") bytes to $VMEDIA_NFS_SERVER:$VMEDIA_NFS_EXPORT/$VMEDIA_NFS_SUBDIR/$name" >&2

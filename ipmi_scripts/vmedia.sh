@@ -18,9 +18,14 @@ _vm_cookie= _vm_token=
 _vm_unzip() { gunzip -c < "$1" 2>/dev/null || cat "$1"; }
 
 # The BMC resets the connection after answering (HTTP/1.0), so curl exits 56 on success.
+# TLS: the shared library's pin-on-first-use (TLS_PIN=auto). When this file is used without the
+# library (bin/bmc-vmedia.sh by hand), certificates are not checked, as before.
+declare -F ff_curl >/dev/null || { [ -r "${FAKEFISH_LIB:-}" ] && . "$FAKEFISH_LIB"; }
+declare -F ff_curl >/dev/null || { ff_tls() { :; }; ff_curl() { curl -k "$@"; }; }
 _vm_curl() {
   local rc=0
-  OPENSSL_CONF=$VMEDIA_OPENSSL_CONF curl -sk "$@" || rc=$?
+  ff_tls "https://$BMC_ENDPOINT" || return 1
+  OPENSSL_CONF=$VMEDIA_OPENSSL_CONF ff_curl -s "$@" || rc=$?
   ((rc == 0 || rc == 56))
 }
 

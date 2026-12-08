@@ -2,12 +2,14 @@
 # script library (lib/) and the unifi-pdu helper (cmd/unifi-pdu). Provider images build FROM this and add only custom_scripts.
 #   make core            (from the fakefish-ipmi folder; build context is the folder root)
 ARG GO_IMAGE=docker.io/library/golang:1.24
-FROM ${GO_IMAGE} AS build
+# The Go stage runs on the build host's architecture and cross-compiles for the target.
+FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS build
+ARG TARGETOS TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd cmd
-RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /unifi-pdu ./cmd/unifi-pdu
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags='-s -w' -o /unifi-pdu ./cmd/unifi-pdu
 
 FROM registry.fedoraproject.org/fedora:42
 
@@ -24,8 +26,10 @@ COPY --from=build /unifi-pdu /opt/fakefish/bin/unifi-pdu
 
 ENV FAKEFISH_LIB=/opt/fakefish/lib/fakefish-lib.sh
 WORKDIR /opt/fakefish
-RUN chown -R 1024 /opt/fakefish && chmod 755 /opt/fakefish/bin/unifi-pdu
+RUN mkdir -p /opt/fakefish/.ssh && chmod 700 /opt/fakefish/.ssh && chown -R 1024 /opt/fakefish && \
+    chmod 755 /opt/fakefish/bin/unifi-pdu /opt/fakefish/lib/entrypoint.sh
 USER 1024
 EXPOSE 9000
 STOPSIGNAL SIGINT
-ENTRYPOINT ["/usr/bin/python3", "-u", "/opt/fakefish/fakefish.py"]
+# Installs the optional SSH key for providers that need one, then starts FakeFish.
+ENTRYPOINT ["/opt/fakefish/lib/entrypoint.sh"]

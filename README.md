@@ -11,9 +11,12 @@ This folder is also the source of the core every other provider uses:
 |---|---|
 | `app/` | The patched FakeFish app (upstream 526550a plus `patches/fakefish-tnf.patch`) |
 | `lib/fakefish-lib.sh` | Shared shell library: logging, locks, wait-for-state, `POWER_BACKEND=none` probes, boot-once strategies and the key-macro engine |
+| `lib/fakefish-lib.sh` (more) | Also: the caller check before a PDU switch, the SSH helper, the ISO header check and the one key-name table |
+| `lib/entrypoint.sh` | Entrypoint of every image: installs the optional SSH key, then starts the app |
 | `lib/macros/` | Boot macro profiles shared by all providers |
+| `docs/core.md` | **What every provider has in common, described once**: settings, PDU, boot once, key tokens, running it, versions |
 | `cmd/unifi-pdu` | The one UniFi PDU outlet helper, in Go, on the `unifi` package of [go-device-clients](https://github.com/nr3v0/go-device-clients) (`make test`, `make unifi-pdu`). Built into the core image as `/opt/fakefish/bin/unifi-pdu`. API key only, given at run time |
-| `core/Containerfile` | `make core` builds `localhost/fakefish-core`; `fakefish-jetkvm` and `fakefish-pikvm` build `FROM` it |
+| `core/Containerfile` | `make core` builds `localhost/fakefish-core`; every other provider builds `FROM` it |
 
 The IPMI image (`make build`) is built `FROM` the core as well and its scripts use `lib/`. Run `make core` first.
 
@@ -68,13 +71,13 @@ These BMCs can't stream an image from a URL. They can mount an ISO from an NFS s
 
 Neither script touches power or boot order. A typical Redfish boot sequence is: `InsertMedia`, then `PATCH Systems/1` with a `Boot` override (`bootfromcdonce.sh`), then `ComputerSystem.Reset` (`On` or `ForceRestart`).
 
-Settings come from the Quadlet files: `VMEDIA_NFS_SERVER` (from `.env`), `VMEDIA_NFS_EXPORT=/bootstuff`, `VMEDIA_NFS_SUBDIR=ocp/tnf`, and `FAKEFISH_DEFAULT_BOOT_MODE=UEFI` (briefly Legacy on 2026-11-20 while the CD-boot fall-through was investigated). The export must allow writes from this workstation (unprivileged source ports, since the container isn't root) and reads from both BMCs. A download plus copy of a 1 GB ISO takes a few minutes, and the HTTP request stays open that whole time. Flask's server is threaded, so fencing calls are still answered meanwhile. The BMC web UI's legacy TLS settings are in `ipmi_scripts/bmc-legacy-openssl.cnf`; `etc/bmc-legacy-openssl.cnf` is a symlink to it.
+Settings come from each machine's instance env file (`quadlet/instance.env.example`): `VMEDIA_NFS_SERVER`, `VMEDIA_NFS_EXPORT=/bootstuff`, `VMEDIA_NFS_SUBDIR=ocp/tnf`, and `FAKEFISH_DEFAULT_BOOT_MODE=UEFI` (briefly Legacy on 2026-11-20 while the CD-boot fall-through was investigated). The export must allow writes from this workstation (unprivileged source ports, since the container isn't root) and reads from both BMCs. A download plus copy of a 1 GB ISO takes a few minutes, and the HTTP request stays open that whole time. Flask's server is threaded, so fencing calls are still answered meanwhile. The BMC web UI's legacy TLS settings are in `ipmi_scripts/bmc-legacy-openssl.cnf`.
 
 ## Build and run
 ```
-cp .env.example .env          # INSTANCES="name=bmc-address=port ...", the NFS settings, the BMC login for bin/bmc-vmedia.sh
+cp .env.example .env          # INSTANCES="name=bmc-address=port ..."; the rest is for bin/bmc-vmedia.sh
 make core build               # localhost/fakefish-core, then localhost/fakefish-ipmi FROM it
-make run                      # one throw-away container per entry in INSTANCES
+make run                      # one throw-away container (fakefish-run-<name>) per entry in INSTANCES
 make stop
 make test                     # Go tests and script tests; `make test-app` tests the Redfish app inside the core image
 make help                     # every target
@@ -115,42 +118,17 @@ controlPlane:
 - Serial-over-LAN shows nothing from the firmware or the RHCOS live image, so use the console (or the network) to watch an install.
 - Not tested: micro2's BMC.
 
-## Persistent service (Quadlet)
+## Shared with the other providers
 
-The same in every FakeFish provider repository (`quadlet.mk`, `quadlet/`):
+Everything the providers have in common is described once, in [the shared core's page](docs/core.md):
+[settings](docs/core.md#settings), [who may do what](docs/core.md#who-may-do-what), the [UniFi PDU outlet](docs/core.md#unifi-pdu-outlet-power_backendpdu),
+[boot once from CD](docs/core.md#boot-once-from-cd) with key tokens and screen checks, [media state](docs/core.md#media-state),
+[running it](docs/core.md#running-it) (`make run`, Quadlet units) and [versions and releases](docs/core.md#versions-and-releases).
 
-```sh
-cp .env.example .env      # INSTANCES="<name>=<BMC address>=<port> ..."
-make render               # one unit per machine in out/, from quadlet/*.container.tpl (envsubst)
-make diff                 # compare with the installed units
-make install              # copy to ~/.config/containers/systemd/, restart the user services
-make status
-make uninstall
-```
+What is particular to this provider:
 
-Each machine gets a rootless user unit `fakefish-<name>.service` that publishes its port, shares a lock folder
-with the other instances on the host, and reads its settings from `~/.config/fakefish/fakefish-<name>.env`
-(created from `quadlet/instance.env.example` on the first install; edit it, then restart the unit). An installed
-unit that differs from the rendered one is not replaced unless you pass `FORCE=1`. With linger enabled
-the units start at boot. For a registry image set `IMAGE=<registry>/<org>/fakefish-...` on the make command line
-and uncomment `AutoUpdate=registry` in the template.
-
-## Releases
-
-`.github/workflows/release.yml` runs when a tag `vX.Y.Z` is pushed: tests, builds the image and pushes it with
-that tag. By default it pushes to `ghcr.io/<owner>` with the workflow's own token and does not touch `latest`.
-Repository variables change that: `REGISTRY`, `RUNNER` (a registry that is not reachable from the internet needs a
-self-hosted runner), `PUSH_LATEST=true`, and the secrets `REGISTRY_USER` / `REGISTRY_PASSWORD`. The workflow has
-not run yet.
-
-The template also passes the NFS settings and the default boot mode from `.env` to every instance.
-
-## Login failures and media state
-
-- A script exits **3** when the device rejects the caller's user name or password, and FakeFish
-  answers **401**. Any other failure exits 1 (400, or 503 for a status read).
-- `mediastatus.sh` prints what the device has attached as the virtual CD, or nothing. FakeFish runs
-  it for `GET VirtualMedia/Cd`, so the answer is right after a container restart and after a change
-  made on the device itself. `FAKEFISH_MEDIA_STATE=memory` turns that off.
-- For IPMI, exit 3 comes from ipmitool's messages for a bad password (`RAKP 2 HMAC is invalid`) or user name
-  (`unauthorized name`). `mediastatus.sh` logs in to the BMC's web interface, as the mount scripts do.
+- **Login failures:** exit 3 comes from ipmitool's messages for a bad password (`RAKP 2 HMAC is invalid`) or user
+  name (`unauthorized name`). `mediastatus.sh` logs in to the BMC's web interface, as the mount scripts do.
+- **Boot once from CD** is a real IPMI one-time override here; key macros and screen checks are for the KVM providers.
+- **Per-machine settings:** the NFS export the BMC reads ISOs from (`VMEDIA_NFS_SERVER`, `VMEDIA_NFS_EXPORT`,
+  `VMEDIA_NFS_SUBDIR`) and `FAKEFISH_DEFAULT_BOOT_MODE` are in the instance env file (`quadlet/instance.env.example`).
