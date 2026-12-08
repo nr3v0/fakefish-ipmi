@@ -115,8 +115,35 @@ controlPlane:
 - Serial-over-LAN shows nothing from the firmware or the RHCOS live image, so use the console (or the network) to watch an install.
 - Not tested: micro2's BMC.
 
-## Persistent service
-`make render` writes one Quadlet unit per entry in `INSTANCES` to `out/` from `quadlet/fakefish-ipmi.container.tpl`; `make diff` compares them with the installed units; `make install` copies them to `~/.config/containers/systemd/` and restarts them as user services (with linger enabled they start at boot). An installed unit that differs is not replaced unless you pass `FORCE=1`, because restarting it may interrupt a fencing path. `make status` / `make uninstall`.
+## Persistent service (Quadlet)
+
+The same in every FakeFish provider repository (`quadlet.mk`, `quadlet/`):
+
+```sh
+cp .env.example .env      # INSTANCES="<name>=<BMC address>=<port> ..."
+make render               # one unit per machine in out/, from quadlet/*.container.tpl (envsubst)
+make diff                 # compare with the installed units
+make install              # copy to ~/.config/containers/systemd/, restart the user services
+make status
+make uninstall
+```
+
+Each machine gets a rootless user unit `fakefish-<name>.service` that publishes its port, shares a lock folder
+with the other instances on the host, and reads its settings from `~/.config/fakefish/fakefish-<name>.env`
+(created from `quadlet/instance.env.example` on the first install; edit it, then restart the unit). An installed
+unit that differs from the rendered one is not replaced unless you pass `FORCE=1`. With linger enabled
+the units start at boot. For a registry image set `IMAGE=<registry>/<org>/fakefish-...` on the make command line
+and uncomment `AutoUpdate=registry` in the template.
+
+## Releases
+
+`.github/workflows/release.yml` runs when a tag `vX.Y.Z` is pushed: tests, builds the image and pushes it with
+that tag. By default it pushes to `ghcr.io/<owner>` with the workflow's own token and does not touch `latest`.
+Repository variables change that: `REGISTRY`, `RUNNER` (a registry that is not reachable from the internet needs a
+self-hosted runner), `PUSH_LATEST=true`, and the secrets `REGISTRY_USER` / `REGISTRY_PASSWORD`. The workflow has
+not run yet.
+
+The template also passes the NFS settings and the default boot mode from `.env` to every instance.
 
 ## Login failures and media state
 

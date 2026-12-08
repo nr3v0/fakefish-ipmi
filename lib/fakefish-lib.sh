@@ -4,6 +4,7 @@
 # The provider must define:
 #   power_status          print On or Off for the real machine, non-zero if it cannot tell
 #   hid_sequence TOKEN... send keys (only if BOOT_ONCE_STRATEGY=macro is offered)
+# and may define screen_brightness and screen_text (see "Screen checks").
 # Everything logs to stderr: status.sh must print nothing but On or Off on stdout.
 
 FAKEFISH_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -100,7 +101,7 @@ bootonce_after_poweron() {
 }
 
 # A macro is named by BOOT_MACRO and is either
-#   <name>.sh   a script, sourced with hid_sequence, sleep_ms and BOOT_MODE available
+#   <name>.sh   a script, sourced with hid_sequence, sleep_ms, wait_for_screen and BOOT_MODE available
 #   <name>.env  variables for the built-in sequence below
 # looked up in the provider's custom_scripts/macros, then in the shared lib/macros.
 find_boot_macro() {
@@ -118,25 +119,92 @@ run_boot_macro() {
   file=$(find_boot_macro) || return 1
   case "$file" in
     *.sh)  ( . "$file" ) ;;
-    *.env) . "$file"; hid_sequence $(boot_macro_tokens) ;;
+    *.env) . "$file"; boot_macro_play ;;
   esac
 }
 
 # The built-in sequence: wait, hammer the key that opens setup or the boot menu, wait for the
 # menu, navigate, confirm. Every step is a variable; a profile (.env) or the instance sets them.
+# boot_macro_tokens [all|enter|select]: the whole sequence, or one half of it.
 boot_macro_tokens() {
-  local i k out=()
-  out+=("wait:${BOOT_MACRO_START_DELAY_MS:-2000}")
-  for ((i = 0; i < ${BOOT_MACRO_ENTER_COUNT:-6}; i++)); do
-    out+=("${BOOT_MACRO_ENTER_KEY:-KpDelete}" "wait:${BOOT_MACRO_ENTER_INTERVAL_MS:-1500}")
-  done
-  out+=("wait:${BOOT_MACRO_MENU_DELAY_MS:-5000}")
-  for k in ${BOOT_MACRO_NAV_KEYS-Left Up Up}; do
-    out+=("$k" "wait:${BOOT_MACRO_NAV_INTERVAL_MS:-300}")
-  done
-  out+=("wait:${BOOT_MACRO_CONFIRM_DELAY_MS:-1000}")
-  for k in ${BOOT_MACRO_CONFIRM_KEYS-Enter Enter}; do
-    out+=("$k" "wait:${BOOT_MACRO_CONFIRM_INTERVAL_MS:-500}")
-  done
+  local part=${1:-all} i k out=()
+  if [ "$part" != select ]; then
+    out+=("wait:${BOOT_MACRO_START_DELAY_MS:-2000}")
+    for ((i = 0; i < ${BOOT_MACRO_ENTER_COUNT:-6}; i++)); do
+      out+=("${BOOT_MACRO_ENTER_KEY:-KpDelete}" "wait:${BOOT_MACRO_ENTER_INTERVAL_MS:-1500}")
+    done
+  fi
+  if [ "$part" != enter ]; then
+    out+=("wait:${BOOT_MACRO_MENU_DELAY_MS:-5000}")
+    for k in ${BOOT_MACRO_NAV_KEYS-Left Up Up}; do
+      out+=("$k" "wait:${BOOT_MACRO_NAV_INTERVAL_MS:-300}")
+    done
+    out+=("wait:${BOOT_MACRO_CONFIRM_DELAY_MS:-1000}")
+    for k in ${BOOT_MACRO_CONFIRM_KEYS-Enter Enter}; do
+      out+=("$k" "wait:${BOOT_MACRO_CONFIRM_INTERVAL_MS:-500}")
+    done
+  fi
   echo "${out[@]}"
+}
+
+# Without a screen check the whole sequence goes out in one call, on timing alone. With
+# BOOT_MACRO_MENU_CHECK the macro stops after the enter keys and looks at the screen: the
+# navigation keys are only sent once the menu is really there, and never into anything else
+# (a machine that booted its disk instead would receive them at a login prompt).
+# BOOT_MACRO_RESULT_CHECK looks once more after the confirm keys and fails the macro if the
+# expected screen does not appear.
+boot_macro_play() {
+  if [ -z "${BOOT_MACRO_MENU_CHECK:-}${BOOT_MACRO_RESULT_CHECK:-}" ]; then
+    hid_sequence $(boot_macro_tokens)
+    return
+  fi
+  hid_sequence $(boot_macro_tokens enter) || return 1
+  if [ -n "${BOOT_MACRO_MENU_CHECK:-}" ]; then
+    wait_for_screen "$BOOT_MACRO_MENU_CHECK" "${BOOT_MACRO_MENU_TIMEOUT_MS:-20000}" \
+      || { log_error "boot macro: the menu did not appear; no navigation keys were sent"; return 1; }
+  fi
+  hid_sequence $(boot_macro_tokens select) || return 1
+  if [ -n "${BOOT_MACRO_RESULT_CHECK:-}" ]; then
+    wait_for_screen "$BOOT_MACRO_RESULT_CHECK" "${BOOT_MACRO_RESULT_TIMEOUT_MS:-60000}" \
+      || { log_error "boot macro: the keys were sent but the expected screen did not appear"; return 1; }
+  fi
+}
+
+# ---- Screen checks --------------------------------------------------------------------------
+# A provider that can see the machine's screen defines one or both of
+#   screen_brightness   print the mean brightness of the screen, 0 (black) to 255
+#   screen_text         print the text on the screen (OCR)
+# A check is written as
+#   bright:<n>     mean brightness is at least n (a firmware setup screen is far brighter than
+#                  a boot screen or a console)
+#   dark:<n>       mean brightness is at most n
+#   text:<regex>   the text on the screen matches (extended regex, case ignored)
+screen_check() {
+  local spec=$1 v
+  case "$spec" in
+    bright:*|dark:*)
+      declare -F screen_brightness >/dev/null || { log_error "screen check '$spec': this provider cannot measure the screen"; return 2; }
+      v=$(screen_brightness) || return 1
+      log_debug "screen brightness $v"
+      if [ "${spec%%:*}" = bright ]; then [ "$v" -ge "${spec#*:}" ]; else [ "$v" -le "${spec#*:}" ]; fi ;;
+    text:*)
+      declare -F screen_text >/dev/null || { log_error "screen check '$spec': this provider cannot read the screen"; return 2; }
+      screen_text | grep -Eiq -- "${spec#text:}" ;;
+    *) log_error "unknown screen check '$spec' (bright:<n>, dark:<n> or text:<regex>)"; return 2 ;;
+  esac
+}
+
+# wait_for_screen SPEC [timeout-ms] [interval-ms]: poll until the check passes.
+# A check the provider cannot do (exit 2) fails at once instead of waiting.
+wait_for_screen() {
+  local spec=$1 deadline=$(( $(date +%s%3N) + ${2:-20000} )) rc
+  while :; do
+    screen_check "$spec"; rc=$?
+    [ "$rc" = 0 ] && { log_info "screen check '$spec' passed"; return 0; }
+    [ "$rc" = 2 ] && return 1
+    (( $(date +%s%3N) >= deadline )) && break
+    sleep_ms "${3:-${SCREEN_CHECK_INTERVAL_MS:-500}}"
+  done
+  log_error "screen check '$spec' did not pass within ${2:-20000} ms"
+  return 1
 }

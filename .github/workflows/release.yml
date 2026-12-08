@@ -1,0 +1,55 @@
+# Build, test and push the image when a version tag (vX.Y.Z) is pushed.
+#
+# Repository settings this reads (Settings > Secrets and variables > Actions), all optional:
+#   vars.REGISTRY        where to push, e.g. registry.example.com/org. Default: ghcr.io/<owner>
+#   secrets.REGISTRY_USER / secrets.REGISTRY_PASSWORD   login for that registry.
+#                        Default: the workflow's own token, which works for ghcr.io
+#   vars.RUNNER          runner label. Default: ubuntu-latest. A registry that is not reachable
+#                        from the internet needs a self-hosted runner: set its label here
+#   vars.PUSH_LATEST     "true" to move the "latest" tag as well. Default: only the version tag,
+#                        because hosts that follow "latest" would deploy it on their own
+#
+# This repository also holds the shared core (app and script library) that the other providers
+# build on, so two images are pushed: fakefish-core and fakefish-ipmi.
+name: release
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+permissions:
+  contents: read
+  packages: write
+jobs:
+  image:
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    env:
+      REGISTRY: ${{ vars.REGISTRY || format('ghcr.io/{0}', github.repository_owner) }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Test
+        run: make test
+      - name: Build the shared core
+        run: make core TAG="$TAG"
+      - name: Test the app inside the core
+        run: make test-app TAG="$TAG"
+      - name: Build
+        run: make build TAG="$TAG" BUILD_FLAGS=--pull=never
+      - name: Log in to the registry
+        env:
+          REGISTRY_USER: ${{ secrets.REGISTRY_USER || github.actor }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD || secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$REGISTRY_PASSWORD" | podman login -u "$REGISTRY_USER" --password-stdin "${REGISTRY%%/*}"
+      - name: Push
+        run: |
+          make push-core REGISTRY="$REGISTRY" TAG="$TAG"
+          make push REGISTRY="$REGISTRY" TAG="$TAG"
+      - name: Move "latest" too
+        if: vars.PUSH_LATEST == 'true'
+        run: |
+          podman tag "$REGISTRY/fakefish-core:$TAG" "$REGISTRY/fakefish-core:latest"
+          podman push "$REGISTRY/fakefish-core:latest"
+          podman tag "$REGISTRY/fakefish-ipmi:$TAG" "$REGISTRY/fakefish-ipmi:latest"
+          podman push "$REGISTRY/fakefish-ipmi:latest"
