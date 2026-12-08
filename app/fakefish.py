@@ -88,7 +88,7 @@ def system_resource():
         )
     else:
        app.logger.info('patch request') 
-       boot = flask.request.json.get('Boot')
+       boot = (flask.request.get_json(silent=True) or {}).get('Boot')
        if not boot:
            return ('PATCH only works for Boot'), 400
        if boot:
@@ -211,7 +211,7 @@ def virtualmedia_cd_resource():
 def virtualmedia_insert():
     global bmc_ip
     username, password = get_credentials(flask.request)
-    image = flask.request.json.get('Image')
+    image = (flask.request.get_json(silent=True) or {}).get('Image')
     if not image:
         return('POST only works for Image'), 400
     if not re.match(r'^https?://[a-zA-Z0-9._~:/?#@&+,;=%-]+$', image):
@@ -263,9 +263,14 @@ def get_credentials(flask_request):
     username = ''
     password = ''
     if auth is not None and auth.startswith('Basic '):
-        encoded_creds = auth.split(' ', 1)[1]
-        decoded_creds = base64.b64decode(encoded_creds).decode('utf-8')
-        username, password = decoded_creds.split(':', 1)
+        # A header that cannot be decoded is the caller's mistake: 401, not a 500.
+        try:
+            encoded_creds = auth.split(' ', 1)[1]
+            decoded_creds = base64.b64decode(encoded_creds, validate=True).decode('utf-8')
+            username, password = decoded_creds.split(':', 1)
+        except Exception:
+            flask.abort(flask.Response('Invalid authentication header', 401,
+                                       {'WWW-Authenticate': 'Basic realm="FakeFish"'}))
     app.logger.debug('Returning credentials')
     app.logger.debug('Username: ' + username + ', password: ****')
     return username, password

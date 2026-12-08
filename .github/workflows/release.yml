@@ -29,6 +29,8 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: The tag must be the release number in VERSION
+        run: test "v$(cat VERSION)" = "$TAG" || { echo "tag $TAG, but VERSION says $(cat VERSION)"; exit 1; }
       - name: Test
         run: make test
       - name: Build the shared core

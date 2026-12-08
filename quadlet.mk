@@ -1,10 +1,12 @@
-# Quadlet deployment, the same in every FakeFish provider repository (keep this file identical
+# Running FakeFish, the same in every FakeFish provider repository (keep this file identical
 # across them). The including Makefile sets PROVIDER and IMAGE / TAG.
 #
-# One rootless user unit per machine, rendered from quadlet/fakefish-$(PROVIDER).container.tpl
-# with envsubst. Machines come from INSTANCES in .env: "<name>=<device address>=<port> ...".
-# Per-machine settings live in ~/.config/fakefish/fakefish-<name>.env (created on install).
-# Only INSTANCES is taken from .env here; the rest of that file is for the start scripts.
+# Persistent: one rootless Quadlet user unit per machine, rendered from
+# quadlet/fakefish-$(PROVIDER).container.tpl with envsubst (render, diff, install, uninstall, status).
+# Throw-away: the same image as plain containers, to try something (run, stop).
+# Machines come from INSTANCES in .env: "<name>=<device address>=<port> ...".
+# Per-machine settings live in ~/.config/fakefish/fakefish-<name>.env (created on install);
+# both ways of running read that file. Only INSTANCES is taken from .env.
 INSTANCES       ?= $(shell test -f .env && sed -n 's/^INSTANCES=//p' .env)
 QUADLET_TPL     ?= quadlet/fakefish-$(PROVIDER).container.tpl
 QUADLET_DIR     ?= $(HOME)/.config/containers/systemd
@@ -12,6 +14,9 @@ QUADLET_ENV_DIR ?= $(HOME)/.config/fakefish
 QUADLET_OUT     ?= out
 # A local image is never pulled; a registry image is pulled when missing.
 PULL            ?= $(if $(filter localhost/%,$(IMAGE)),never,missing)
+# Extra podman options for `make run`, e.g. a secret:
+#   RUN_FLAGS="--secret fakefish_ssh_key,type=mount,uid=1024,gid=1024,mode=400"
+RUN_FLAGS       ?=
 QUADLET_INSTANCES := $(subst ",,$(INSTANCES))
 QUADLET_NAMES     := $(foreach i,$(QUADLET_INSTANCES),$(firstword $(subst =, ,$(subst :, ,$(i)))))
 QUADLET_UNITS     := $(addprefix fakefish-,$(addsuffix .service,$(QUADLET_NAMES)))
@@ -19,7 +24,7 @@ QUADLET_FILES     := $(addprefix $(QUADLET_OUT)/fakefish-,$(addsuffix .container
 SHELL := /bin/bash
 export IMAGE TAG PULL
 
-.PHONY: render diff install uninstall status
+.PHONY: render diff install uninstall status run stop
 
 render: ## Render one Quadlet unit per entry in INSTANCES into out/
 	@test -n "$(QUADLET_INSTANCES)" || { echo 'set INSTANCES in .env: "<name>=<device address>=<port> ..."'; exit 1; }
@@ -27,7 +32,7 @@ render: ## Render one Quadlet unit per entry in INSTANCES into out/
 	@for i in $(QUADLET_INSTANCES); do \
 	  case "$$i" in *=*) IFS='=' read -r NAME DEVICE PORT <<< "$$i" ;; *) IFS=':' read -r NAME DEVICE PORT <<< "$$i" ;; esac; \
 	  test -n "$$NAME" -a -n "$$DEVICE" -a -n "$$PORT" || { echo "bad INSTANCES entry '$$i' (want name=address=port)"; exit 1; }; \
-	  NAME=$$NAME DEVICE=$$DEVICE PORT=$$PORT envsubst < $(QUADLET_TPL) > $(QUADLET_OUT)/fakefish-$$NAME.container; \
+	  NAME=$$NAME DEVICE=$$DEVICE PORT=$$PORT envsubst '$$NAME $$DEVICE $$PORT $$IMAGE $$TAG $$PULL' < $(QUADLET_TPL) > $(QUADLET_OUT)/fakefish-$$NAME.container; \
 	  echo "rendered $(QUADLET_OUT)/fakefish-$$NAME.container"; done
 
 diff: render ## Compare the rendered units with the installed ones
@@ -56,3 +61,17 @@ uninstall: ## Stop and remove the installed units (the per-machine env files are
 
 status: ## Show the installed units
 	systemctl --user --no-pager status $(QUADLET_UNITS)
+
+# The containers are named fakefish-run-<name>, so they can never be mistaken for, or stopped
+# in place of, an installed unit's container (fakefish-<name>). A port that an installed unit
+# already holds makes the start fail, which is the wanted answer.
+run: ## Start every instance as a throw-away container named fakefish-run-<name> (RUN_FLAGS for extra podman options)
+	@test -n "$(QUADLET_INSTANCES)" || { echo 'set INSTANCES in .env: "<name>=<device address>=<port> ..."'; exit 1; }
+	@for i in $(QUADLET_INSTANCES); do \
+	  case "$$i" in *=*) IFS='=' read -r NAME DEVICE PORT <<< "$$i" ;; *) IFS=':' read -r NAME DEVICE PORT <<< "$$i" ;; esac; \
+	  e=$(QUADLET_ENV_DIR)/fakefish-$$NAME.env; envfile=; test ! -f $$e || envfile="--env-file $$e"; \
+	  podman run -d --rm --pull=$(PULL) --name fakefish-run-$$NAME -p $$PORT:9000 $$envfile $(RUN_FLAGS) $(IMAGE):$(TAG) --remote-bmc $$DEVICE >/dev/null \
+	    && echo "fakefish-run-$$NAME: https://localhost:$$PORT/redfish/v1/ -> $$DEVICE" || exit 1; done
+
+stop: ## Remove the containers started by `make run`
+	-podman rm -f $(addprefix fakefish-run-,$(QUADLET_NAMES))

@@ -1,0 +1,23 @@
+# Runs the tests on every pull request and on pushes to main. Nothing is built into an image
+# and nothing is pushed, so it needs no registry, variable or secret.
+name: test
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Go and script tests
+        run: make test
+      - name: Build the shared core
+        run: make core TAG=ci
+      - name: Test the app inside the core
+        run: make test-app TAG=ci

@@ -1,0 +1,34 @@
+# Changelog
+
+Semantic versioning: MAJOR for a change an existing deployment has to follow, MINOR for something new, PATCH
+for a fix. The number is in `VERSION`.
+
+## 0.2.0 (not yet released)
+
+### Added
+- `TLS_PIN=auto`: trust on first use for every HTTPS call the container makes with curl (`ff_tls`, `ff_curl` in
+  the library; `tests/tls-test.sh`). Default `off`, as before.
+- `.github/workflows/test.yml`: the tests run on every pull request and on pushes to `main`.
+- `docs/core.md`: what every provider has in common, described once.
+- In the shared library: `caller_verified` (the caller is checked before a PDU outlet is switched), `ff_ssh`,
+  `media_head` and `ff_key_steps` (one key-name table for the shell providers).
+- `lib/entrypoint.sh`: one entrypoint for every image (installs the optional SSH key).
+- `VERSION`, the image label `org.opencontainers.image.version`, `PLATFORM=` for other architectures.
+
+### Changed
+- A boot macro that fails no longer makes the power action report a failure.
+- The Makefile reads only `INSTANCES` from `.env`. The NFS settings and the default boot mode moved from the
+  unit template to the per-machine env file (`quadlet/instance.env.example`): **set them there before
+  installing a unit rendered from this version.**
+- `make run` / `make stop` moved to `quadlet.mk`; the containers are named `fakefish-run-<name>`.
+
+### Fixed
+- An `Authorization` header that cannot be decoded is answered with 401, and a request without a JSON body
+  with 400, instead of a 500.
+
+### Removed
+- `etc/bmc-legacy-openssl.cnf` (a copy of `ipmi_scripts/bmc-legacy-openssl.cnf`).
+
+## 0.1.0
+
+Everything before version numbers were kept. Images of that time were published as `latest` only.

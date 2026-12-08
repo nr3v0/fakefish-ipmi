@@ -34,5 +34,11 @@ is "a failing media read falls back to memory"     '^200 .*"Image":"http://192.0
 rm $t/broken $t/media
 is "media removed on the device is noticed"        '^200 .*"Image":"".*"Inserted":false' "$(req 9000 good GET $cd)"
 is "eject"                                         '^204 '                    "$(req 9000 good POST $cd/Actions/VirtualMedia.EjectMedia '{}')"
+raw() { # method, path, extra curl args...  -> status only
+  local m=$1 p=$2; shift 2; curl -s -o /dev/null -w '%{http_code}' -X "$m" "$@" "http://127.0.0.1:9000$p"; }
+is "an undecodable Authorization header is 401"    '^401$' "$(raw GET $sys -H 'Authorization: Basic !!!not-base64!!!')"
+is "a header without a colon is 401"               '^401$' "$(raw GET $sys -H "Authorization: Basic $(printf nocolon | base64)")"
+is "insert without a JSON body is 400"             '^400$' "$(raw POST $cd/Actions/VirtualMedia.InsertMedia -u admin:good)"
+is "insert with a broken JSON body is 400"         '^400$' "$(raw POST $cd/Actions/VirtualMedia.InsertMedia -u admin:good -H 'Content-Type: application/json' -d '{oops')"
 kill %1 %2 2>/dev/null
 echo; [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; tail -20 $t/app-9000.log; exit 1; }
