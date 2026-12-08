@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -90,6 +91,22 @@ func run(t *testing.T, f *fake, cmd string, env map[string]string) (string, stri
 }
 
 func newFake() *fake { return &fake{relay: map[int]bool{1: true, 8: true, 9: false}} }
+
+// TLS_PIN=auto records the controller's key in the lock folder at first contact; without it
+// nothing is written there by a read.
+func TestTLSPin(t *testing.T) {
+	pins := func(dir string) int {
+		m, _ := filepath.Glob(filepath.Join(dir, "tls-pin-*"))
+		return len(m)
+	}
+	off, on := t.TempDir(), t.TempDir()
+	if out, _, code := run(t, newFake(), "status", map[string]string{"FAKEFISH_LOCK_DIR": off}); out != "On" || code != 0 || pins(off) != 0 {
+		t.Fatalf("without TLS_PIN: %q %d, %d pin files", out, code, pins(off))
+	}
+	if out, e, code := run(t, newFake(), "status", map[string]string{"FAKEFISH_LOCK_DIR": on, "TLS_PIN": "auto"}); out != "On" || code != 0 || pins(on) != 1 {
+		t.Fatalf("TLS_PIN=auto: %q %q %d, %d pin files", out, e, code, pins(on))
+	}
+}
 
 func TestReads(t *testing.T) {
 	f := newFake()

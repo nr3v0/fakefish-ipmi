@@ -12,7 +12,10 @@
 //	UNIFI_API_KEY_FILE a file holding it; /run/secrets/unifi_api_key is read when neither is set.
 //	                   The key is only ever supplied at run time: nothing is built into the image.
 //	UNIFI_SITE         default "default"
-//	UNIFI_VERIFY_TLS   1/true to verify the controller certificate
+//	UNIFI_VERIFY_TLS   1/true to verify the controller certificate against the system's CAs
+//	TLS_PIN            auto: trust on first use. The controller's key is recorded in
+//	                   FAKEFISH_LOCK_DIR at the first connection (tls-pin-<host>_<port>) and
+//	                   required from then on. Ignored when UNIFI_VERIFY_TLS is set.
 //	PDU                the PDU's MAC, controller name or IP   (PDU_MAC is accepted too)
 //	PDU_OUTLET         outlet index on that PDU               (MY_DEVICE_ID is accepted too)
 //	PDU_CYCLE_SECONDS  off time for "cycle", default 10
@@ -235,6 +238,16 @@ func (a *app) run(args []string) error {
 	c, err := unifi.New(url, key, a.get("UNIFI_SITE", "SITE"), truthy(a.get("UNIFI_VERIFY_TLS")))
 	if err != nil {
 		return exitErr{1, err.Error()}
+	}
+	if !truthy(a.get("UNIFI_VERIFY_TLS")) && strings.EqualFold(a.get("TLS_PIN"), "auto") {
+		dir := a.get("FAKEFISH_LOCK_DIR")
+		if dir == "" {
+			dir = os.TempDir()
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fail("TLS_PIN: %v", err)
+		}
+		c.PinTLS(dir)
 	}
 	a.client = c
 	ctx := context.Background()
