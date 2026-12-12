@@ -3,6 +3,15 @@
 Semantic versioning: MAJOR for a change an existing deployment has to follow, MINOR for something new, PATCH
 for a fix. The number is in `VERSION`.
 
+## 0.2.3 (2026-12-12)
+
+### Fixed
+- A login the BMC refuses was answered with 503 instead of 401 on BMCs that give no reason: ipmitool then
+  prints only "Unable to establish IPMI v2 / RMCP+ session", the same line as for a BMC that is not there.
+  When that line appears, `ipmi_scripts/ipmi-probe.py` now sends the first, unauthenticated message of an
+  IPMI session ("Get Channel Authentication Capabilities"). If the BMC answers it, the failure is reported
+  as a rejected login (exit 3, so 401); if not, it stays 503. The probe carries no user name or password.
+
 ## 0.2.2 (2026-12-08)
 
 ### Security
