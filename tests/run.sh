@@ -4,6 +4,8 @@ set -u
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d); trap 'rm -r "$work"' EXIT
 export FAKEFISH_STATE_DIR="$work/state" IPMITOOL="$here/tests/fake-ipmitool" FAKE_DIR="$work" BMC_ENDPOINT=192.0.2.1 BMC_USERNAME=admin BMC_PASSWORD=good
+# ipmi-probe.py (does the BMC answer at all?) is replaced so that no packet leaves this machine.
+export IPMI_PROBE=false
 echo off > "$work/power"; : > "$work/calls.log"
 s="$here/ipmi_scripts"; fails=0
 check() { # description, expected exit code, command...
@@ -20,5 +22,9 @@ check "power off resets first, then cuts power" 0 "$s/poweroff.sh"; expect '[ "$
 check "a rejected password exits 3: status"     3 env BMC_PASSWORD=wrong "$s/status.sh"
 check "a rejected password exits 3: restart"    3 env BMC_PASSWORD=wrong "$s/restart.sh"
 check "an unreachable BMC exits 1, not 3"       1 env FAKE_DOWN=1 "$s/status.sh"
-expect '! grep -q "good\|wrong" $work/calls.log'
+check "a login refused without a reason, BMC answering, exits 3" 3 env BMC_PASSWORD=refused-silently IPMI_PROBE=true "$s/status.sh"
+check "the same from a power action"            3 env BMC_PASSWORD=refused-silently IPMI_PROBE=true "$s/poweron.sh"
+check "the same line from a silent BMC stays 1" 1 env BMC_PASSWORD=refused-silently IPMI_PROBE=false "$s/status.sh"
+check "the probe finds no BMC at a documentation address" 1 "$s/ipmi-probe.py" 192.0.2.1
+expect '! grep -q "good\|wrong\|refused-silently" $work/calls.log'
 echo; [ "$fails" = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

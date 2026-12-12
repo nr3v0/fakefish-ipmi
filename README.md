@@ -103,7 +103,7 @@ controlPlane:
 
 ## Verified (2026-11-19, read-only)
 - Both instances report the real `PowerState` (On).
-- Wrong credentials were rejected with 503 at the time. Since the exit-code change they should be 401; not yet re-checked on a BMC.
+- Wrong credentials were rejected with 503 at the time. Since the exit-code change they should be 401; not yet re-checked on a BMC (the tests use stand-ins: no wrong login is sent to a real BMC on purpose).
 - `ResetType: Nmi` is rejected with 400 and no script runs.
 
 **Power actions (2026-11-20, micro1):** Redfish `Reset` `On` and `ForceOff` both returned 204, and `PowerState` followed the real chassis state each time (IPMI confirmed Off afterwards).
@@ -128,7 +128,10 @@ Everything the providers have in common is described once, in [the shared core's
 What is particular to this provider:
 
 - **Login failures:** exit 3 comes from ipmitool's messages for a bad password (`RAKP 2 HMAC is invalid`) or user
-  name (`unauthorized name`). `mediastatus.sh` logs in to the BMC's web interface, as the mount scripts do.
+  name (`unauthorized name`). Some BMCs give no reason: ipmitool then prints only "Unable to establish IPMI v2 /
+  RMCP+ session", as it does for a BMC that is not there. For that line `ipmi_scripts/ipmi-probe.py` sends the
+  first message of an IPMI session, which carries no login; a BMC that answers it has refused the login (exit 3),
+  one that does not is unreachable (exit 1, so 503). `mediastatus.sh` logs in to the BMC's web interface, as the mount scripts do.
 - **Boot once from CD** is a real IPMI one-time override here; key macros and screen checks are for the KVM providers.
 - **Per-machine settings:** the NFS export the BMC reads ISOs from (`VMEDIA_NFS_SERVER`, `VMEDIA_NFS_EXPORT`,
   `VMEDIA_NFS_SUBDIR`) and `FAKEFISH_DEFAULT_BOOT_MODE` are in the instance env file (`quadlet/instance.env.example`).

@@ -2,6 +2,8 @@
 # Stand-in for ipmitool: chassis power state lives in $FAKE_DIR/power; the password is "good".
 echo "$*" >> "$FAKE_DIR/calls.log"
 [ "${FAKE_DOWN:-}" = 1 ] && { echo "Error: Unable to establish IPMI v2 / RMCP+ session" >&2; exit 1; }
+# A BMC that refuses a login without saying why prints the same single line as one that is down.
+[ "$IPMI_PASSWORD" = refused-silently ] && { echo "Error: Unable to establish IPMI v2 / RMCP+ session" >&2; exit 1; }
 if [ "$IPMI_PASSWORD" != good ]; then
   printf '> RAKP 2 HMAC is invalid\nError: Unable to establish IPMI v2 / RMCP+ session\n' >&2; exit 1
 fi
